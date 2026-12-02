@@ -1,0 +1,5 @@
+# Demo requirements for Advisory Range Check. Vulnerable on purpose.
+langflow==1.8.3
+requests==2.31.0
+jinja2==3.1.4
+urllib3==2.2.1

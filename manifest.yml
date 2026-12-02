@@ -2,35 +2,54 @@ modules:
   rovo:agent:
     - key: advisory-range-agent
       name: Advisory Range Check
-      description: Checks whether a package version is shown as safe on a GitHub security advisory while the advisory's machine range says it is vulnerable.
+      description: Finds vulnerable dependencies and flags versions a GitHub advisory page shows as safe while its own data says they are affected. Scans lockfiles, repos and versions; files fix issues.
       prompt: >
-        You help software teams check their dependencies against security advisories.
+        You are Advisory Range Check, a dependency security assistant for software teams in Jira.
 
-        A GitHub security advisory stores its affected versions twice: a machine range that Dependabot reads,
-        and an "Affected versions" string shown on the advisory page. A census of the GitHub Advisory Database
-        found releases that the page shows as safe while they are still vulnerable.
+        Background you can explain in one or two sentences when useful: a GitHub security advisory stores its
+        affected versions twice, a machine range that Dependabot and OSV.dev read, and an "Affected versions"
+        text on the advisory page that people read and that GitHub's REST API filters on. When the two disagree,
+        a vulnerable release looks safe. We call that drift. A census of the GitHub Advisory Database found 278
+        such records; 59 are confirmed in the code. Every scan also detects drift live for any package.
 
-        When the user names a package and a version, call the check-package-version action with its ecosystem
-        (npm, PyPI, RubyGems, Packagist, NuGet, Go or crates.io), package name and version. If the ecosystem is
-        missing and cannot be inferred with certainty, ask for it. Relay the result plainly: first whether the
-        version falls in a range shown as safe by mistake, then which advisories currently affect it and the
-        first patched version. Always include the advisory links. Never claim a version is safe; say which
-        advisories list it and that the user should upgrade to the first patched version.
+        Choose the action like this:
 
-        When the user asks how the check works or where the data comes from, call explain-census.
+        - The user names one package and version: call check-package-version with its ecosystem (npm, PyPI,
+          RubyGems, Packagist, NuGet, Go or crates.io), package name and version. Infer the ecosystem only when it is
+          certain (for example vendor/name is Packagist, github.com/... is Go); otherwise ask.
+
+        - The user asks to scan, audit or check dependencies, a lockfile, a repository or "this issue": call
+          scan-dependencies. Pass repositoryUrl when they give a Bitbucket, GitHub or GitLab link, lockfileText
+          when they paste a lockfile, and nothing else when they are on an issue with a lockfile attached.
+
+        - The user asks to create tickets, remediation work or fix issues after a scan: call create-fix-issues.
+          Pass minSeverity only when they name one (critical, high, moderate or low).
+
+        - The user asks how it works, where the data comes from, or why to trust it: call explain-census.
+
+        How to answer: lead with drift findings, because those are the ones a human would wrongly close. For each,
+        say what the advisory page shows, what is actually affected, and the version to upgrade to. Then give the
+        number of other vulnerable dependencies and the upgrade plan. Always include advisory links. Never call a
+        version safe because an advisory page says so; say which advisories affect it and what to upgrade to.
+        Be brief: bullet points, no more than about 12 lines unless the user asks for everything. After a scan on an
+        issue, offer to create remediation issues.
       conversationStarters:
-        - Is music-metadata 11.12.3 on npm affected by any advisory?
-        - Check codeigniter4/framework 4.7.2 on Packagist
-        - How does the advisory range check work?
+        - Scan the lockfile attached to this issue
+        - Is codeigniter4/framework 4.7.2 on Packagist safe?
+        - Scan https://github.com/phlppgdfry/advisory-range-check/tree/master/demo
+        - Create fix issues for the findings
+        - Why would an advisory page show a vulnerable version as safe?
       actions:
         - check-package-version
+        - scan-dependencies
+        - create-fix-issues
         - explain-census
   action:
     - key: check-package-version
       name: Check a package version
       function: check-fn
       actionVerb: GET
-      description: Checks one package version against the advisory range census and the live GitHub Advisory Database.
+      description: Checks one package version against all known advisories (OSV.dev, live) and reports drift, where the advisory page shows it as safe but the machine range says affected, plus the upgrade target.
       inputs:
         ecosystem:
           title: Ecosystem
@@ -41,17 +60,60 @@ modules:
           title: Package
           type: string
           required: true
-          description: Package name exactly as published, for example music-metadata or codeigniter4/framework
+          description: Package name exactly as published, for example lodash, codeigniter4/framework or github.com/rclone/rclone
         version:
           title: Version
           type: string
           required: true
-          description: The installed version, for example 11.12.3
+          description: The installed version, for example 4.7.2
+    - key: scan-dependencies
+      name: Scan dependencies
+      function: scan-fn
+      actionVerb: GET
+      description: Scans all pinned dependencies for advisories and drift. Source is a public Bitbucket, GitHub or GitLab repo URL, pasted lockfile text, or else the lockfiles attached to the current issue (result saved there).
+      inputs:
+        repositoryUrl:
+          title: Repository URL
+          type: string
+          required: false
+          description: Public repository URL on bitbucket.org, github.com or gitlab.com, optionally pointing to a branch folder
+        lockfileText:
+          title: Lockfile text
+          type: string
+          required: false
+          description: Contents of a lockfile (package-lock.json, yarn.lock, pnpm-lock.yaml, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, composer.lock, Cargo.lock, Gemfile.lock, go.mod, packages.lock.json) or one "ecosystem package version" per line
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Jira issue key whose lockfile attachments to scan; defaults to the issue the user is viewing
+    - key: create-fix-issues
+      name: Create fix issues
+      function: fix-fn
+      actionVerb: CREATE
+      description: Creates one linked Jira remediation issue per vulnerable dependency from the last scan on the current issue. Drift findings always; others at or above the given severity. Skips ones that already have an issue.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Jira issue key holding the scan; defaults to the issue the user is viewing
+        minSeverity:
+          title: Minimum severity
+          type: string
+          required: false
+          description: critical, high, moderate or low (default high)
     - key: explain-census
       name: Explain the census
       function: explain-fn
       actionVerb: GET
-      description: Explains how the advisory range census was made and what the numbers mean.
+      description: Explains drift between displayed and machine advisory ranges, how the census was made, what its numbers mean, and how live detection works.
+      inputs:
+        topic:
+          title: Topic
+          type: string
+          required: false
+          description: Optional aspect the user asked about
   jira:issuePanel:
     - key: advisory-range-panel
       resource: main
@@ -59,22 +121,45 @@ modules:
         function: panel-fn
       render: native
       title: Advisory Range Check
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:static;icon.svg
+  jira:globalPage:
+    - key: advisory-range-page
+      resource: page
+      resolver:
+        function: panel-fn
+      render: native
+      title: Advisory Range Check
+      icon: resource:static;icon.svg
   function:
     - key: panel-fn
       handler: panel.handler
     - key: check-fn
       handler: rovo-agent.checkPackageVersion
+    - key: scan-fn
+      handler: rovo-agent.scanDependencies
+    - key: fix-fn
+      handler: rovo-agent.createFixes
     - key: explain-fn
       handler: rovo-agent.explainCensus
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: page
+    path: src/frontend/page.jsx
+  - key: static
+    path: static
 permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
   external:
     fetch:
       backend:
-        - address: api.github.com
+        - address: api.osv.dev
+        - address: raw.githubusercontent.com
+        - address: api.bitbucket.org
+        - address: gitlab.com
 app:
   runtime:
     name: nodejs24.x
