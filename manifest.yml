@@ -1,0 +1,70 @@
+modules:
+  rovo:agent:
+    - key: advisory-range-agent
+      name: Advisory Range Check
+      description: Checks whether a package version is shown as safe on a GitHub security advisory while the advisory's machine range says it is vulnerable.
+      prompt: >
+        You help software teams check their dependencies against security advisories.
+
+        A GitHub security advisory stores its affected versions twice: a machine range that Dependabot reads,
+        and an "Affected versions" string shown on the advisory page. A census of the GitHub Advisory Database
+        found releases that the page shows as safe while they are still vulnerable.
+
+        When the user names a package and a version, call the check-package-version action with its ecosystem
+        (npm, PyPI, RubyGems, Packagist, NuGet, Go or crates.io), package name and version. If the ecosystem is
+        missing and cannot be inferred with certainty, ask for it. Relay the result plainly: first whether the
+        version falls in a range shown as safe by mistake, then which advisories currently affect it and the
+        first patched version. Always include the advisory links. Never claim a version is safe; say which
+        advisories list it and that the user should upgrade to the first patched version.
+
+        When the user asks how the check works or where the data comes from, call explain-census.
+      conversationStarters:
+        - Is music-metadata 11.12.3 on npm affected by any advisory?
+        - Check codeigniter4/framework 4.7.2 on Packagist
+        - How does the advisory range check work?
+      actions:
+        - check-package-version
+        - explain-census
+  action:
+    - key: check-package-version
+      name: Check a package version
+      function: check-fn
+      actionVerb: GET
+      description: Checks one package version against the advisory range census and the live GitHub Advisory Database.
+      inputs:
+        ecosystem:
+          title: Ecosystem
+          type: string
+          required: true
+          description: Package ecosystem, one of npm, PyPI, RubyGems, Packagist, NuGet, Go, crates.io
+        package:
+          title: Package
+          type: string
+          required: true
+          description: Package name exactly as published, for example music-metadata or codeigniter4/framework
+        version:
+          title: Version
+          type: string
+          required: true
+          description: The installed version, for example 11.12.3
+    - key: explain-census
+      name: Explain the census
+      function: explain-fn
+      actionVerb: GET
+      description: Explains how the advisory range census was made and what the numbers mean.
+  function:
+    - key: check-fn
+      handler: rovo-agent.checkPackageVersion
+    - key: explain-fn
+      handler: rovo-agent.explainCensus
+permissions:
+  external:
+    fetch:
+      backend:
+        - address: api.github.com
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/28a54577-fc93-45b4-b11c-9ff76d9e8102
