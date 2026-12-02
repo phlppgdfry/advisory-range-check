@@ -52,11 +52,24 @@ modules:
       function: explain-fn
       actionVerb: GET
       description: Explains how the advisory range census was made and what the numbers mean.
+  jira:issuePanel:
+    - key: advisory-range-panel
+      resource: main
+      resolver:
+        function: panel-fn
+      render: native
+      title: Advisory Range Check
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   function:
+    - key: panel-fn
+      handler: panel.handler
     - key: check-fn
       handler: rovo-agent.checkPackageVersion
     - key: explain-fn
       handler: rovo-agent.explainCensus
+resources:
+  - key: main
+    path: src/frontend/index.jsx
 permissions:
   external:
     fetch:

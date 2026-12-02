@@ -1,11 +1,14 @@
 {
   "dependencies": {
-    "@forge/api": "^8.5.1"
+    "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
+    "@forge/react": "^12.6.0",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
   },
   "name": "advisory-range-check",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "scripts": {
     "test": "node --test test/*.test.js",
     "data": "python3 scripts/build-data.py",

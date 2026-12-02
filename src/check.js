@@ -8,6 +8,7 @@
 //     GitHub REST API (`GET /advisories?affects=pkg@version`)?
 
 import gapsFile from "./data/gaps.json" with { type: "json" };
+import { parseDependencies } from "./lockfile.js";
 
 // Ecosystem names as users type them -> census names and GitHub REST API names.
 const ECOSYSTEMS = {
@@ -149,4 +150,29 @@ export function censusSummary(entries = gapsFile.entries) {
     `A line-level check of the fix confirms ${confirmed} stale displayed ranges.`,
     `Data: ${gapsFile.source}.`,
   ].join(" ");
+}
+
+/**
+ * Scan a pasted lockfile against the census. Returns rows for the issue panel table.
+ * Only census data is used here (no network), so a large lockfile cannot exhaust the GitHub rate limit;
+ * the Rovo action does the live lookup for single versions.
+ */
+export function scanLockfile(kind, text) {
+  const { deps, error } = parseDependencies(kind, text);
+  if (error) return { error, checked: 0, findings: [] };
+  const findings = [];
+  for (const d of deps) {
+    const eco = resolveEcosystem(d.ecosystem);
+    if (!eco) continue;
+    for (const h of censusHits(eco.census, d.package, d.version)) {
+      findings.push({
+        package: d.package, version: d.version, ecosystem: eco.census, ghsa: h.ghsa, severity: h.severity,
+        displayed: h.displayed, patched: h.patched, url: h.url,
+        status: h.confirmed ? "confirmed" : h.verdict === "machine_too_wide" ? "machine range too wide" : "unconfirmed",
+      });
+    }
+  }
+  const order = { critical: 0, high: 1, moderate: 2, low: 3 };
+  findings.sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+  return { error: null, checked: deps.length, findings };
 }

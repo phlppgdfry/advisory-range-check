@@ -24,7 +24,11 @@ Optional: `forge variables set --encrypt GITHUB_TOKEN <token>` raises the GitHub
 
 ## Layout
 
-- `manifest.yml`: Rovo agent `advisory-range-agent`, actions `check-package-version` and `explain-census`, egress to api.github.com only.
+- `manifest.yml`: Rovo agent `advisory-range-agent` (actions `check-package-version`, `explain-census`) and Jira issue panel
+  `advisory-range-panel`; egress to api.github.com only.
+- `src/frontend/index.jsx` + `src/panel.js`: issue panel. Paste package-lock.json, requirements.txt, composer.lock, Cargo.lock
+  or a plain list; every pinned version is checked against the census (no network calls, so big lockfiles are fine).
+- `src/lockfile.js`: lockfile parsers.
 - `src/check.js`: all logic, no Forge imports (testable).
 - `src/rovo-agent.js`: Forge handlers.
 - `src/data/gaps.json`: bundled census data.
