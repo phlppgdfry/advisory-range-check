@@ -23,8 +23,9 @@ GitHub's curators have merged the first corrections, but new drift appears whene
 whose dependency graph resolves to a release where git history shows the advisory page is wrong, and 5,348
 (1,776 directly) that resolve to a release in drift. These are npm, PyPI, Go, crates.io, NuGet and RubyGems
 only; deps.dev does not cover Packagist. Reproduce with `python3 scripts/impact-dependents.py`. Drift sits in
-older pinned versions: the current main branches of well-maintained projects (Grafana, n8n, React, Mastodon) are
-usually up to date, so teams on LTS lines, pinned lockfiles and long-lived services are the ones who need this.
+older pinned versions: a scan of the main branches of 39 popular projects (Grafana, n8n, React, Mastodon and
+others; 54,250 pinned dependencies, 1,147 vulnerable) found no drift, because they track the newest releases. Teams on
+LTS lines, pinned lockfiles and long-lived services are the ones who need this.
 
 ## What the app does
 
