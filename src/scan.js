@@ -15,8 +15,9 @@ import { compareVersions, satisfiesEvents, satisfiesRange } from "./version.js";
 
 const OSV = "https://api.osv.dev/v1";
 
-// Forge allows 100 outbound requests per invocation. Leave room for the batch call and repository files.
-export const MAX_DETAIL_REQUESTS = 75;
+// Forge allows 100 outbound requests per invocation. One detail request per vulnerable dependency; leave room
+// for the batch call and the repository files.
+export const MAX_DETAIL_REQUESTS = 90;
 const CONCURRENCY = 12;
 const SEVERITY_ORDER = { critical: 0, high: 1, moderate: 2, medium: 2, low: 3, unknown: 4 };
 
@@ -61,34 +62,84 @@ export function compactVuln(v) {
   };
 }
 
-/** Fetch advisory details with a small worker pool, reading and writing the cache. */
-export async function fetchDetails(refs, fetchFn, cache) {
+/**
+ * Load full advisory records, cheaply and within Forge's limits (100 requests, 25 s for UI calls).
+ *  - A dependency with a few advisories: one OSV /v1/query call returns all its full records.
+ *  - A dependency with many (langflow has 50+): /v1/query gets slow, so fetch /v1/vulns/<id> in parallel,
+ *    GitHub advisories first, then only the other ids that no GitHub advisory lists as an alias.
+ * Records are cached under id + OSV "modified", so a dependency whose advisories are all cached costs nothing.
+ * Stops starting new requests at `deadline` (epoch ms); what is left is counted in `skipped`.
+ */
+export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_REQUESTS, deadline = Infinity } = {}) {
   const details = new Map();
   let requests = 0;
   let skipped = 0;
-  const queue = [...refs];
-  const worker = async () => {
-    while (queue.length) {
-      const ref = queue.shift();
-      const key = `osv:${ref.id}:${ref.modified || ""}`;
-      const cached = cache ? await cache.get(key).catch(() => undefined) : undefined;
-      if (cached) {
-        details.set(ref.id, cached);
-        continue;
-      }
-      if (requests >= MAX_DETAIL_REQUESTS) {
-        skipped++;
-        continue;
-      }
-      requests++;
-      const res = await fetchFn(`${OSV}/vulns/${encodeURIComponent(ref.id)}`);
-      if (!res.ok) continue;
-      const compact = compactVuln(await res.json());
-      details.set(ref.id, compact);
-      if (cache) await cache.set(key, compact).catch(() => {});
+  const keyOf = (r) => `osv:${r.id}:${r.modified || ""}`;
+  const canSpend = () => requests < budget && Date.now() < deadline;
+
+  // Resolve cache hits first.
+  const pending = [];
+  for (const { dep, refs } of work) {
+    const missing = [];
+    for (const r of refs) {
+      const cached = cache ? await cache.get(keyOf(r)).catch(() => undefined) : undefined;
+      if (cached) details.set(r.id, cached);
+      else missing.push(r);
     }
+    if (missing.length) pending.push({ dep, missing });
+  }
+
+  const store = async (ref, record) => {
+    const compact = compactVuln(record);
+    details.set(record.id, compact);
+    if (cache && ref) await cache.set(keyOf(ref), compact).catch(() => {});
   };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  const runPool = async (jobs) => {
+    const queue = [...jobs];
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+      while (queue.length) {
+        const job = queue.shift();
+        if (!canSpend()) { skipped += job.count; continue; }
+        requests++;
+        try {
+          await job.run();
+        } catch {
+          skipped += job.count;
+        }
+      }
+    }));
+  };
+  const vulnJob = (ref) => ({
+    count: 1,
+    run: async () => {
+      const res = await fetchFn(`${OSV}/vulns/${encodeURIComponent(ref.id)}`);
+      if (!res.ok) throw new Error(String(res.status));
+      await store(ref, await res.json());
+    },
+  });
+
+  const small = pending.filter((p) => p.missing.length <= 6);
+  const large = pending.filter((p) => p.missing.length > 6);
+  // Pass 1: whole small dependencies, and the GitHub advisories of large ones.
+  await runPool([
+    ...small.map(({ dep, missing }) => ({
+      count: missing.length,
+      run: async () => {
+        const res = await fetchFn(`${OSV}/query`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ package: { ecosystem: dep.ecosystem, name: dep.package }, version: normVersion(dep.version) }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = await res.json();
+        for (const v of body.vulns || []) await store(missing.find((r) => r.id === v.id), v);
+      },
+    })),
+    ...large.flatMap(({ missing }) => missing.filter((r) => r.id.startsWith("GHSA-")).map(vulnJob)),
+  ]);
+  // Pass 2: the remaining ids of large dependencies that are not aliases of a loaded GitHub advisory.
+  const aliased = new Set([...details.values()].flatMap((d) => d.aliases));
+  await runPool(large.flatMap(({ missing }) => missing.filter((r) => !r.id.startsWith("GHSA-") && !aliased.has(r.id) && !details.has(r.id)).map(vulnJob)));
   return { details, requests, skipped };
 }
 
@@ -136,7 +187,8 @@ const advisoryUrl = (id) => (id.startsWith("GHSA-") ? `https://github.com/adviso
  *   cache    – optional { get(key), set(key, value) } (Forge Key-Value Store in production)
  * Never throws for network problems: they are reported in `errors`, and census data is still used.
  */
-export async function scanDependencies(deps, { fetchFn, cache } = {}) {
+export async function scanDependencies(deps, { fetchFn, cache, timeBudgetMs, requestBudget } = {}) {
+  const started = Date.now();
   const errors = [];
   let idsPerDep = deps.map(() => []);
   try {
@@ -145,15 +197,12 @@ export async function scanDependencies(deps, { fetchFn, cache } = {}) {
     errors.push(`Live lookup unavailable (${e.message}); showing census results only.`);
   }
 
-  // Unique advisories. Fetch GitHub-reviewed ones first: only they carry a displayed range.
-  const refs = new Map();
-  idsPerDep.flat().forEach((r) => refs.set(r.id, r));
-  const ordered = [...refs.values()].sort((a, b) => Number(b.id.startsWith("GHSA-")) - Number(a.id.startsWith("GHSA-")));
   let details = new Map();
   let skipped = 0;
-  if (fetchFn && ordered.length) {
+  const work = deps.map((dep, i) => ({ dep, refs: idsPerDep[i] || [] })).filter((w) => w.refs.length);
+  if (fetchFn && work.length) {
     try {
-      ({ details, skipped } = await fetchDetails(ordered, fetchFn, cache));
+      ({ details, skipped } = await fetchDetails(work, fetchFn, cache, { deadline: started + (timeBudgetMs ?? 17_000), budget: requestBudget ?? MAX_DETAIL_REQUESTS }));
     } catch (e) {
       errors.push(`Some advisory details could not be loaded (${e.message}).`);
     }
@@ -216,7 +265,7 @@ export async function scanDependencies(deps, { fetchFn, cache } = {}) {
     upgrades.set(k, u);
   }
 
-  if (skipped) errors.push(`${skipped} advisories were not inspected in detail (per-scan request limit); they are listed without ranges.`);
+  if (skipped) errors.push(`${skipped} advisories were not inspected in detail (per-scan request limit); they are listed without ranges. Scan again: cached details make the next scan complete.`);
   return {
     checked: deps.length,
     findings,

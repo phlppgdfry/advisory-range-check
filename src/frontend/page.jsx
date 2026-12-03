@@ -2,7 +2,7 @@
 // and a repository scan that needs no issue.
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, {
-  BarChart, ButtonGroup, DonutChart, Heading, Inline, Label, Link, LoadingButton, Button, SectionMessage, Select, Spinner, Stack,
+  BarChart, DonutChart, Inline, Label, Link, LoadingButton, Button, SectionMessage, Select, Spinner, Stack,
   Text, Textfield, Strong, Box, xcss, Tabs, TabList, Tab, TabPanel,
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
@@ -44,7 +44,6 @@ const App = () => {
   return (
     <Stack space="space.300">
       <Stack space="space.100">
-        <Heading size="large">Advisory Range Check</Heading>
         <Text>
           A GitHub security advisory stores its affected versions twice: a <Strong>machine range</Strong> that Dependabot and OSV.dev read,
           and the <Strong>"Affected versions" text on the advisory page</Strong> that people read and GitHub's REST API filters on. When the
@@ -85,23 +84,23 @@ const App = () => {
                 <Stack space="space.050"><Label labelFor="pkg">Package</Label><Textfield id="pkg" placeholder="codeigniter4/framework" onChange={(e) => setPkg(e.target.value)} /></Stack>
                 <Stack space="space.050"><Label labelFor="ver">Version</Label><Textfield id="ver" placeholder="4.7.2" onChange={(e) => setVer(e.target.value)} /></Stack>
               </Inline>
-              <ButtonGroup>
+              <Inline space="space.100" alignBlock="center">
                 <LoadingButton appearance="primary" isLoading={busy === "check"} isDisabled={!pkg.trim() || !ver.trim()}
                   onClick={() => go("check", { ecosystem: eco.value, package: pkg, version: ver }, `${pkg}@${ver} (${eco.value})`)}>Check</LoadingButton>
                 <Button appearance="subtle" onClick={() => go("check", { ecosystem: "Packagist", package: "codeigniter4/framework", version: "4.7.2" }, "codeigniter4/framework@4.7.2 (Packagist)")}>
                   Try codeigniter4/framework 4.7.2
                 </Button>
-              </ButtonGroup>
+              </Inline>
             </Stack>
           </TabPanel>
           <TabPanel>
             <Stack space="space.100">
               <Label labelFor="url">Public repository URL (Bitbucket Cloud, GitHub or GitLab)</Label>
               <Textfield id="url" placeholder="https://bitbucket.org/workspace/repo" onChange={(e) => setUrl(e.target.value)} />
-              <ButtonGroup>
+              <Inline space="space.100" alignBlock="center">
                 <LoadingButton appearance="primary" isLoading={busy === "scan"} isDisabled={!url.trim()} onClick={() => go("scan", { mode: "repo", url })}>Scan</LoadingButton>
                 <Button appearance="subtle" onClick={() => go("scan", { mode: "repo", url: DEMO_REPO })}>Try the demo repository</Button>
-              </ButtonGroup>
+              </Inline>
             </Stack>
           </TabPanel>
         </Tabs>

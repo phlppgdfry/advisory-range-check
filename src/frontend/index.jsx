@@ -2,7 +2,7 @@
 // then turn the findings into linked remediation issues or a comment. The last scan is stored on the issue.
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, {
-  Button, ButtonGroup, Heading, Inline, Link, LoadingButton, SectionMessage, Spinner, Stack, Tab, TabList, TabPanel, Tabs,
+  Button, Heading, Inline, Link, LoadingButton, SectionMessage, Spinner, Stack, Tab, TabList, TabPanel, Tabs,
   Tag, TagGroup, Text, TextArea, Textfield, Label, HelperMessage,
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
@@ -107,24 +107,24 @@ const App = () => {
             <Label labelFor="repo">Public repository URL</Label>
             <Textfield id="repo" placeholder="https://bitbucket.org/workspace/repo" onChange={(e) => setUrl(e.target.value)} />
             <HelperMessage>Bitbucket Cloud, GitHub or GitLab. Add /src/branch/folder (Bitbucket) or /tree/branch/folder to scan a subfolder.</HelperMessage>
-            <ButtonGroup>
+            <Inline space="space.100" alignBlock="center">
               <LoadingButton appearance="primary" isLoading={busy === "scan"} isDisabled={!url.trim()} onClick={() => run({ mode: "repo", url })}>
                 Scan repository
               </LoadingButton>
               <Button appearance="subtle" onClick={() => run({ mode: "repo", url: DEMO_REPO })}>Try the demo repository</Button>
-            </ButtonGroup>
+            </Inline>
           </Stack>
         </TabPanel>
         <TabPanel>
           <Stack space="space.100">
             <Label labelFor="lock">Lockfile contents or a list</Label>
             <TextArea key={`paste${pasteKey}`} id="lock" defaultValue={pasteDefault} onChange={(e) => setText(e.target.value)} placeholder="Paste any supported lockfile; the type is detected automatically." />
-            <ButtonGroup>
+            <Inline space="space.100" alignBlock="center">
               <LoadingButton appearance="primary" isLoading={busy === "scan"} isDisabled={!text.trim()} onClick={() => run({ mode: "paste", text })}>
                 Check dependencies
               </LoadingButton>
               <Button appearance="subtle" onClick={() => { setPasteDefault(EXAMPLE); setText(EXAMPLE); setPasteKey(pasteKey + 1); }}>Load example</Button>
-            </ButtonGroup>
+            </Inline>
           </Stack>
         </TabPanel>
       </Tabs>
@@ -145,10 +145,10 @@ const App = () => {
           <Inline spread="space-between" alignBlock="center">
             <Heading size="small">Last scan</Heading>
             {ctx.issueKey && (result.findings || []).length > 0 && (
-              <ButtonGroup>
+              <Inline space="space.100" alignBlock="center">
                 <LoadingButton appearance="warning" isLoading={busy === "fix"} onClick={createFixes}>Create fix issues</LoadingButton>
                 <LoadingButton isLoading={busy === "comment"} onClick={comment}>Post summary comment</LoadingButton>
-              </ButtonGroup>
+              </Inline>
             )}
           </Inline>
           <Results result={result} />

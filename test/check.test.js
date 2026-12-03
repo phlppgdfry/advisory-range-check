@@ -35,8 +35,12 @@ function osvStub() {
       const results = queries.map((q) => ({ vulns: (DB_AFFECTS[`${q.package.ecosystem}|${q.package.name.toLowerCase().replace(/_/g, "-")}|${q.version}`] || []).map((id) => ({ id, modified: "2026-12-01T00:00:00Z" })) }));
       return { ok: true, status: 200, json: async () => ({ results }) };
     }
-    const id = decodeURIComponent(url.split("/vulns/")[1]);
-    return DB[id] ? { ok: true, status: 200, json: async () => DB[id] } : { ok: false, status: 404, json: async () => ({}) };
+    if (url.endsWith("/query")) {
+      const q = JSON.parse(opts.body);
+      const ids = DB_AFFECTS[`${q.package.ecosystem}|${q.package.name.toLowerCase().replace(/_/g, "-")}|${q.version}`] || [];
+      return { ok: true, status: 200, json: async () => ({ vulns: ids.map((id) => DB[id]) }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
   };
   return { fetchFn, calls };
 }

@@ -68,6 +68,8 @@ export async function runScan({ issueKey, source, accountId }) {
   let files = [];
   let origin = "";
   let extraErrors = [];
+  // Forge allows 100 outbound requests per call: the repository files and the OSV batch call come first.
+  let requestBudget = 90;
 
   if (source.mode === "repo") {
     const repo = parseRepoUrl(source.url);
@@ -75,6 +77,7 @@ export async function runScan({ issueKey, source, accountId }) {
     const got = await fetchLockfiles(repo, fetch);
     if (got.error) return { error: got.error };
     files = got.files.map((f) => ({ name: f.path || f.name, text: f.text }));
+    requestBudget = Math.max(10, 97 - got.requests - Math.ceil(files.length / 1000));
     origin = `${repo.label}${repo.path ? `/${repo.path}` : ""}${repo.ref !== "HEAD" ? ` @ ${repo.ref}` : ""}`;
   } else if (source.mode === "attachments") {
     const { attachments } = await lockfileAttachments(issueKey);
@@ -95,14 +98,14 @@ export async function runScan({ issueKey, source, accountId }) {
     origin = "pasted text";
   }
 
-  const result = await scanTexts(files, { fetchFn: fetch, cache });
+  const result = await scanTexts(files, { fetchFn: fetch, cache, requestBudget });
   result.errors = [...extraErrors, ...result.errors];
 
   if (issueKey) {
     const previous = await loadResult(issueKey).catch(() => null);
     const stored = compactResult(result, { origin, by: accountId || "", created: previous?.created || {} });
     await saveResult(issueKey, stored).catch(() => {});
-    return { ...expandResult(stored), full: true, findings: result.findings, upgrades: result.upgrades, sources: result.sources };
+    return { ...expandResult(stored), more: 0, findings: result.findings, upgrades: result.upgrades, sources: result.sources };
   }
   return { ...result, origin, at: new Date().toISOString(), created: {} };
 }
@@ -150,22 +153,32 @@ export async function createFixIssues({ issueKey, minSeverity = "high", max = 10
   const candidates = result.upgrades
     .filter((u) => u.drift || (SEVERITY_RANK[worstSeverity(result.findings, u)] ?? 9) <= limit)
     .sort((a, b) => Number(b.drift) - Number(a.drift));
+  const todo = [];
   for (const u of candidates) {
     const key = `${u.ecosystem}|${u.package}|${u.version}`;
-    if (created[key]) { skipped.push(created[key]); continue; }
-    if (made.length >= max) break;
-    const res = await jira("POST", route`/rest/api/3/issue`, fixIssuePayload({ projectKey, issueTypeId, upgrade: u, findings: result.findings, sourceKey: issueKey }));
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      return { error: `Jira refused to create the issue (HTTP ${res.status}). ${detail.slice(0, 200)}`, created: made };
-    }
-    const issue = await res.json();
-    await jira("POST", route`/rest/api/3/issueLink`, { type: { name: "Relates" }, inwardIssue: { key: issue.key }, outwardIssue: { key: issueKey } }).catch(() => {});
-    created[key] = issue.key;
-    made.push({ key: issue.key, summary: `${u.package} ${u.version} → ${u.to || "fixed version"}`, drift: u.drift });
+    if (created[key]) skipped.push(created[key]);
+    else if (todo.length < max) todo.push({ key, u });
   }
+  // Create in small parallel batches: a sequential loop of create + link calls can approach the 25 s UI limit.
+  let failure = null;
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async ({ key, u }) => {
+      const res = await jira("POST", route`/rest/api/3/issue`, fixIssuePayload({ projectKey, issueTypeId, upgrade: u, findings: result.findings, sourceKey: issueKey }));
+      if (!res.ok) {
+        failure ||= `Jira refused to create an issue (HTTP ${res.status}). ${(await res.text().catch(() => "")).slice(0, 200)}`;
+        return;
+      }
+      const issue = await res.json();
+      await jira("POST", route`/rest/api/3/issueLink`, { type: { name: "Relates" }, inwardIssue: { key: issue.key }, outwardIssue: { key: issueKey } }).catch(() => {});
+      created[key] = issue.key;
+      made.push({ key: issue.key, summary: `${u.package} ${u.version} → ${u.to || "fixed version"}`, drift: u.drift });
+    }));
+  }
+  // Keep the drift-first order for display.
+  made.sort((a, b) => Number(b.drift) - Number(a.drift) || a.key.localeCompare(b.key, undefined, { numeric: true }));
   await saveResult(issueKey, { ...stored, created }).catch(() => {});
-  return { created: made, skipped, considered: candidates.length };
+  if (failure && !made.length) return { error: failure, created: made };
+  return { created: made, skipped, considered: candidates.length, warning: failure };
 }
 
 /** Post the stored scan as a comment on the issue. */

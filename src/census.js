@@ -63,7 +63,7 @@ export function censusSummary(entries = CENSUS_ENTRIES) {
     "A reviewed GitHub advisory stores its affected versions twice: a machine range that Dependabot and OSV.dev read, and a displayed 'Affected versions' string on the advisory page (also what GitHub's REST API filter uses).",
     `In ${s.records} advisory-package records the two disagree on at least one real release (${s.gapReleases} releases in total).`,
     `Git history decides ${s.staleDisplay + s.machineTooWide} of them: in ${s.staleDisplay} the displayed string is stale (releases shown as safe lack the fix), in ${s.machineTooWide} the machine range is too wide.`,
-    `A line-level check of the fix confirms ${s.confirmed} stale displayed ranges (${s.confirmedBySeverity.critical || 0} critical, ${s.confirmedBySeverity.high || 0} high).`,
+    `An automated line-level check (the fix's changed code lines looked up at each release tag in git, no manual review) confirms ${s.confirmed} stale displayed ranges (${s.confirmedBySeverity.critical || 0} critical, ${s.confirmedBySeverity.high || 0} high).`,
     "Beyond the census, every scan detects this drift live for any package: OSV.dev gives the machine range, and the app evaluates the displayed range itself.",
     `Data: ${CENSUS_SOURCE}. Paper: https://doi.org/${PAPER_DOI}. Method: ${METHOD_URL}`,
   ].join(" ");
