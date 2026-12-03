@@ -96,11 +96,11 @@ export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_R
     if (missing.length) pending.push({ dep, missing });
   }
 
-  const writes = [];
+  const writes = new Map(); // keyed: one advisory can arrive for several versions, and KVS batches reject duplicate keys
   const store = async (ref, record) => {
     const compact = compactVuln(record);
     details.set(record.id, compact);
-    if (ref) writes.push([keyOf(ref), compact]);
+    if (ref) writes.set(keyOf(ref), compact);
   };
   // A request still running at the hard deadline is abandoned: its advisories count as skipped and the
   // next round fetches them, so one slow OSV answer cannot push the call past Forge's 25 s limit.
@@ -155,9 +155,9 @@ export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_R
   // Pass 2: the remaining ids of large dependencies that are not aliases of a loaded GitHub advisory.
   const aliased = new Set([...details.values()].flatMap((d) => d.aliases));
   await runPool(large.flatMap(({ missing }) => missing.filter((r) => !r.id.startsWith("GHSA-") && !aliased.has(r.id) && !details.has(r.id)).map(vulnJob)));
-  if (cache && writes.length) {
-    if (cache.setMany) await cache.setMany(writes).catch(() => {});
-    else await Promise.all(writes.map(([k, v]) => cache.set(k, v).catch(() => {})));
+  if (cache && writes.size) {
+    if (cache.setMany) await cache.setMany([...writes]).catch(() => {});
+    else await Promise.all([...writes].map(([k, v]) => cache.set(k, v).catch(() => {})));
   }
   return { details, requests, skipped };
 }

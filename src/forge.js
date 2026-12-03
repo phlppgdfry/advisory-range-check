@@ -23,14 +23,15 @@ const cache = {
     const out = new Map();
     const parts = chunks([...new Set(keys)], 25);
     for (const group of chunks(parts, 8)) {
-      const results = await Promise.all(group.map((part) => kvs.batchGet(part.map((key) => ({ key }))).catch(() => null)));
+      const results = await Promise.all(group.map((part) => kvs.batchGet(part.map((key) => ({ key }))).catch((e) => { console.error("kvs.batchGet", e?.message); return null; })));
       for (const r of results) for (const item of r?.successfulKeys || []) out.set(item.key, item.value);
     }
     return out;
   },
   async setMany(entries) {
-    for (const group of chunks(chunks(entries, 25), 8)) {
-      await Promise.all(group.map((part) => kvs.batchSet(part.map(([key, value]) => ({ key, value, options: TTL }))).catch(() => null)));
+    const unique = [...new Map(entries)]; // KVS rejects a batch that names a key twice
+    for (const group of chunks(chunks(unique, 25), 8)) {
+      await Promise.all(group.map((part) => kvs.batchSet(part.map(([key, value]) => ({ key, value, options: TTL }))).then((r) => { if (r?.failedKeys?.length) console.error("kvs.batchSet failed", JSON.stringify(r.failedKeys.slice(0, 2))); }).catch((e) => { console.error("kvs.batchSet", e?.message); return null; })));
     }
   },
 };

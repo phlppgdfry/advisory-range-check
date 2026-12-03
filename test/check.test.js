@@ -160,9 +160,14 @@ test("a scan over the request budget reports pending advisories, and a repeat ca
     get: async (k) => store.get(k),
     set: async (k, v) => store.set(k, v),
     getMany: async (keys) => new Map(keys.filter((k) => store.has(k)).map((k) => [k, store.get(k)])),
-    setMany: async (entries) => entries.forEach(([k, v]) => store.set(k, v)),
+    // Like Forge KVS: a batch naming one key twice is rejected as a whole.
+    setMany: async (entries) => {
+      if (new Set(entries.map(([k]) => k)).size !== entries.length) throw new Error("Duplicate key found in request");
+      entries.forEach(([k, v]) => store.set(k, v));
+    },
   };
   const deps = [
+    { ecosystem: "Packagist", package: "codeigniter4/framework", version: "v4.7.2" },
     { ecosystem: "Packagist", package: "codeigniter4/framework", version: "4.7.2" },
     { ecosystem: "PyPI", package: "some-pkg", version: "1.5.0" },
     { ecosystem: "npm", package: "lodash", version: "4.17.20" },
@@ -173,7 +178,7 @@ test("a scan over the request budget reports pending advisories, and a repeat ca
   let r = first;
   for (let i = 0; i < 5 && r.pending; i++) r = await scanDependencies(deps, { fetchFn, cache, requestBudget: 1 });
   assert.equal(r.pending, 0);
-  assert.equal(r.counts.drift, 2);
+  assert.equal(r.counts.drift, 3, "both spellings of codeigniter4 4.7.2 and some-pkg");
   const before = calls.length;
   const again = await scanDependencies(deps, { fetchFn, cache, requestBudget: 1 });
   assert.equal(again.pending, 0);
