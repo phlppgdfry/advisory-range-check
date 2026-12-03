@@ -19,6 +19,13 @@ release tag confirms the release really lacks it (4 critical, 20 high). Paper: [
 open data on [Kaggle](https://www.kaggle.com/datasets/phlppgdfry/ghsa-displayed-vs-machine-version-ranges).
 GitHub's curators have merged the first corrections, but new drift appears whenever an advisory is edited.
 
+**Who is exposed.** On 3 December 2026, [deps.dev](https://deps.dev) counted **1,669 published packages (771 directly)**
+whose dependency graph resolves to a release where git history shows the advisory page is wrong, and 5,348
+(1,776 directly) that resolve to a release in drift. These are npm, PyPI, Go, crates.io, NuGet and RubyGems
+only; deps.dev does not cover Packagist. Reproduce with `python3 scripts/impact-dependents.py`. Drift sits in
+older pinned versions: the current main branches of well-maintained projects (Grafana, n8n, React, Mastodon) are
+usually up to date, so teams on LTS lines, pinned lockfiles and long-lived services are the ones who need this.
+
 ## What the app does
 
 - **Detects drift live, for any package.** Every scan asks OSV.dev for the advisories that affect each pinned
