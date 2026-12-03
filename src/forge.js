@@ -13,9 +13,26 @@ const MAX_ATTACHMENT_BYTES = 3_000_000;
 const SEVERITY_RANK = { critical: 0, high: 1, moderate: 2, medium: 2, low: 3, unknown: 4 };
 
 // Advisory details change rarely and the cache key includes OSV's "modified" timestamp, so a week is safe.
+const TTL = { ttl: { unit: "DAYS", value: 7 } };
+const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 const cache = {
   get: (key) => kvs.get(key),
-  set: (key, value) => kvs.set(key, value, { ttl: { unit: "DAYS", value: 7 } }),
+  set: (key, value) => kvs.set(key, value, TTL),
+  // KVS batches hold at most 25 keys; a large lockfile can need a thousand advisory records.
+  async getMany(keys) {
+    const out = new Map();
+    const parts = chunks([...new Set(keys)], 25);
+    for (const group of chunks(parts, 8)) {
+      const results = await Promise.all(group.map((part) => kvs.batchGet(part.map((key) => ({ key }))).catch(() => null)));
+      for (const r of results) for (const item of r?.successfulKeys || []) out.set(item.key, item.value);
+    }
+    return out;
+  },
+  async setMany(entries) {
+    for (const group of chunks(chunks(entries, 25), 8)) {
+      await Promise.all(group.map((part) => kvs.batchSet(part.map(([key, value]) => ({ key, value, options: TTL }))).catch(() => null)));
+    }
+  },
 };
 
 const asUser = () => api.asUser();
@@ -64,7 +81,8 @@ async function saveResult(issueKey, value) {
  * Run a scan from one source and, when an issue is given, store the result on it.
  * source: { mode: "paste", text, kind } | { mode: "attachments", ids: [] } | { mode: "repo", url }
  */
-export async function runScan({ issueKey, source, accountId }) {
+export async function runScan({ issueKey, source, accountId, timeLimitMs = 25_000 }) {
+  const t0 = Date.now();
   let files = [];
   let origin = "";
   let extraErrors = [];
@@ -98,14 +116,16 @@ export async function runScan({ issueKey, source, accountId }) {
     origin = "pasted text";
   }
 
-  const result = await scanTexts(files, { fetchFn: fetch, cache, requestBudget });
+  // Leave room for storing the result and answering: detail fetching stops ~8 s before the platform limit.
+  const timeBudgetMs = Math.max(4_000, timeLimitMs - 8_000 - (Date.now() - t0));
+  const result = await scanTexts(files, { fetchFn: fetch, cache, requestBudget, timeBudgetMs });
   result.errors = [...extraErrors, ...result.errors];
 
   if (issueKey) {
     const previous = await loadResult(issueKey).catch(() => null);
     const stored = compactResult(result, { origin, by: accountId || "", created: previous?.created || {} });
     await saveResult(issueKey, stored).catch(() => {});
-    return { ...expandResult(stored), more: 0, findings: result.findings, upgrades: result.upgrades, sources: result.sources };
+    return { ...expandResult(stored), more: 0, findings: result.findings, upgrades: result.upgrades, sources: result.sources, errors: result.errors, pending: result.pending || 0 };
   }
   return { ...result, origin, at: new Date().toISOString(), created: {} };
 }

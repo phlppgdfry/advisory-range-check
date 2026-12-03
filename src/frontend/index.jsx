@@ -6,7 +6,7 @@ import ForgeReconciler, {
   Tag, TagGroup, Text, TextArea, Textfield, Label, HelperMessage,
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
-import { Results } from "./results";
+import { Results, ScanProgress, scanUntilComplete } from "./results";
 
 export const DEMO_REPO = "https://github.com/phlppgdfry/advisory-range-check/tree/master/demo";
 const EXAMPLE = [
@@ -22,6 +22,7 @@ const App = () => {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState(null);
+  const [progress, setProgress] = useState(null);
   const [url, setUrl] = useState("");
   // The TextArea stays uncontrolled (UI Kit drops keystrokes on a controlled TextArea); `pasteKey` remounts it
   // with new default text when the user loads the example.
@@ -39,7 +40,8 @@ const App = () => {
   const run = async (payload) => {
     setBusy("scan");
     setNotice(null);
-    const r = await invoke("scan", payload);
+    const r = await scanUntilComplete(invoke, "scan", payload, (partial, p) => { setResult(partial); setProgress(p); });
+    setProgress(null);
     setBusy("");
     if (r.error) setNotice({ appearance: "error", text: r.error });
     else setResult(r);
@@ -128,6 +130,8 @@ const App = () => {
           </Stack>
         </TabPanel>
       </Tabs>
+
+      {progress && <ScanProgress progress={progress} />}
 
       {notice && (
         <SectionMessage appearance={notice.appearance}>

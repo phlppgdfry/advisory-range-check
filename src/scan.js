@@ -77,23 +77,38 @@ export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_R
   const keyOf = (r) => `osv:${r.id}:${r.modified || ""}`;
   const canSpend = () => requests < budget && Date.now() < deadline;
 
-  // Resolve cache hits first.
+  // Resolve cache hits first, in batches when the cache supports it (Forge KVS: 25 keys per call).
+  const allRefs = work.flatMap(({ refs }) => refs);
+  let hits = new Map();
+  if (cache?.getMany) hits = await cache.getMany(allRefs.map(keyOf)).catch(() => new Map());
+  else if (cache) for (const r of allRefs) {
+    const v = await cache.get(keyOf(r)).catch(() => undefined);
+    if (v) hits.set(keyOf(r), v);
+  }
   const pending = [];
   for (const { dep, refs } of work) {
     const missing = [];
     for (const r of refs) {
-      const cached = cache ? await cache.get(keyOf(r)).catch(() => undefined) : undefined;
+      const cached = hits.get(keyOf(r));
       if (cached) details.set(r.id, cached);
       else missing.push(r);
     }
     if (missing.length) pending.push({ dep, missing });
   }
 
+  const writes = [];
   const store = async (ref, record) => {
     const compact = compactVuln(record);
     details.set(record.id, compact);
-    if (cache && ref) await cache.set(keyOf(ref), compact).catch(() => {});
+    if (ref) writes.push([keyOf(ref), compact]);
   };
+  // A request still running at the hard deadline is abandoned: its advisories count as skipped and the
+  // next round fetches them, so one slow OSV answer cannot push the call past Forge's 25 s limit.
+  const hardDeadline = deadline + 2_500;
+  const withDeadline = (promise) =>
+    Number.isFinite(deadline)
+      ? Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("deadline")), Math.max(0, hardDeadline - Date.now())).unref?.())])
+      : promise;
   const runPool = async (jobs) => {
     const queue = [...jobs];
     await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
@@ -102,7 +117,7 @@ export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_R
         if (!canSpend()) { skipped += job.count; continue; }
         requests++;
         try {
-          await job.run();
+          await withDeadline(job.run());
         } catch {
           skipped += job.count;
         }
@@ -140,6 +155,10 @@ export async function fetchDetails(work, fetchFn, cache, { budget = MAX_DETAIL_R
   // Pass 2: the remaining ids of large dependencies that are not aliases of a loaded GitHub advisory.
   const aliased = new Set([...details.values()].flatMap((d) => d.aliases));
   await runPool(large.flatMap(({ missing }) => missing.filter((r) => !r.id.startsWith("GHSA-") && !aliased.has(r.id) && !details.has(r.id)).map(vulnJob)));
+  if (cache && writes.length) {
+    if (cache.setMany) await cache.setMany(writes).catch(() => {});
+    else await Promise.all(writes.map(([k, v]) => cache.set(k, v).catch(() => {})));
+  }
   return { details, requests, skipped };
 }
 
@@ -265,9 +284,11 @@ export async function scanDependencies(deps, { fetchFn, cache, timeBudgetMs, req
     upgrades.set(k, u);
   }
 
-  if (skipped) errors.push(`${skipped} advisories were not inspected in detail (per-scan request limit); they are listed without ranges. Scan again: cached details make the next scan complete.`);
+  if (skipped) errors.push(`${skipped} advisories were not inspected in detail yet (per-call request limit); they are listed without ranges. Scan again: details are cached, so each run inspects the next batch.`);
   return {
     checked: deps.length,
+    // Advisories whose details did not fit this call's request budget; a repeat call continues from the cache.
+    pending: skipped,
     findings,
     upgrades: [...upgrades.values()],
     counts: {

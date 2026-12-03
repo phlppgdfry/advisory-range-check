@@ -5,6 +5,29 @@ import {
   Badge, Box, DynamicTable, Heading, Inline, Link, Lozenge, SectionMessage, Stack, Strong, Text, Toggle, Tooltip, Label, xcss,
 } from "@forge/react";
 
+/**
+ * Run a scan and, while advisories are still waiting for their details, run it again: every call may make
+ * only 100 outbound requests, but details are cached, so each round inspects the next batch. Stops when
+ * everything is inspected, when a round makes no progress, or after `maxRounds`.
+ */
+export async function scanUntilComplete(invoke, name, payload, onProgress, maxRounds = 15) {
+  let r = await invoke(name, payload);
+  let last = Infinity;
+  for (let round = 1; !r.error && r.pending > 0 && r.pending < last && round < maxRounds; round++) {
+    last = r.pending;
+    onProgress({ ...r, errors: (r.errors || []).filter((e) => !e.includes("not inspected")) }, { pending: r.pending, total: r.counts?.advisories || 0, round });
+    r = await invoke(name, payload);
+  }
+  return r;
+}
+
+/** Progress note shown between scan rounds. */
+export const ScanProgress = ({ progress }) => (
+  <SectionMessage appearance="information" title="Inspecting advisory details">
+    <Text>{`${progress.total - progress.pending} of ${progress.total} advisories inspected (round ${progress.round}). Each round may make 100 requests; details are cached, so the scan continues where it stopped.`}</Text>
+  </SectionMessage>
+);
+
 const SEVERITY = { critical: "removed", high: "removed", moderate: "moved", medium: "moved", low: "default", unknown: "default" };
 
 const tile = xcss({

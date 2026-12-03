@@ -25,7 +25,7 @@ export async function scanDependencies(payload) {
   else if (text) source = { mode: "paste", text };
   else if (issueKey) source = { mode: "attachments", ids: [] };
   else return "Give me a repository URL (Bitbucket, GitHub or GitLab), paste a lockfile, or ask from a Jira issue that has a lockfile attached.";
-  const result = await runScan({ issueKey, source });
+  const result = await runScan({ issueKey, source, timeLimitMs: 55_000 });
   if (result.error) return result.error;
   const saved = issueKey ? `\n\nThe result is saved on ${issueKey} (Advisory Range Check panel). I can create remediation issues for it.` : "";
   return formatScan(result, result.origin) + saved;

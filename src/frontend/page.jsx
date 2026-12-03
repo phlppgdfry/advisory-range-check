@@ -6,7 +6,7 @@ import ForgeReconciler, {
   Text, Textfield, Strong, Box, xcss, Tabs, TabList, Tab, TabPanel,
 } from "@forge/react";
 import { invoke } from "@forge/bridge";
-import { Results, Stat } from "./results";
+import { Results, ScanProgress, Stat, scanUntilComplete } from "./results";
 
 const DEMO_REPO = "https://github.com/phlppgdfry/advisory-range-check/tree/master/demo";
 const ECOSYSTEMS = ["npm", "PyPI", "Packagist", "Go", "RubyGems", "NuGet", "crates.io"].map((e) => ({ label: e, value: e }));
@@ -21,16 +21,19 @@ const App = () => {
   const [busy, setBusy] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [progress, setProgress] = useState(null);
 
   useEffect(() => { invoke("init").then((d) => setStats(d.stats)); }, []);
 
   const go = async (name, payload, origin) => {
     setBusy(name);
     setError("");
-    const r = await invoke(name, payload);
+    const stamp = (r) => ({ ...r, origin: r.origin || origin, at: new Date().toISOString() });
+    const r = await scanUntilComplete(invoke, name, payload, (partial, p) => { setResult(stamp(partial)); setProgress(p); });
+    setProgress(null);
     setBusy("");
     if (r.error) setError(r.error);
-    else setResult({ ...r, origin: r.origin || origin, at: new Date().toISOString() });
+    else setResult(stamp(r));
   };
 
   if (!stats) return <Spinner label="Loading" />;
@@ -107,6 +110,7 @@ const App = () => {
       </Box>
 
       {busy && <Spinner label="Checking" />}
+      {progress && <ScanProgress progress={progress} />}
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {result && <Results result={result} />}
     </Stack>

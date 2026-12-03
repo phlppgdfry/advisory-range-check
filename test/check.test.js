@@ -152,3 +152,30 @@ test("census summary carries the published numbers", () => {
   assert.match(s, /In 278 advisory-package records/);
   assert.match(s, /confirms 59 stale/);
 });
+
+test("a scan over the request budget reports pending advisories, and a repeat call finishes from the batch cache", async () => {
+  const { fetchFn, calls } = osvStub();
+  const store = new Map();
+  const cache = {
+    get: async (k) => store.get(k),
+    set: async (k, v) => store.set(k, v),
+    getMany: async (keys) => new Map(keys.filter((k) => store.has(k)).map((k) => [k, store.get(k)])),
+    setMany: async (entries) => entries.forEach(([k, v]) => store.set(k, v)),
+  };
+  const deps = [
+    { ecosystem: "Packagist", package: "codeigniter4/framework", version: "4.7.2" },
+    { ecosystem: "PyPI", package: "some-pkg", version: "1.5.0" },
+    { ecosystem: "npm", package: "lodash", version: "4.17.20" },
+  ];
+  const first = await scanDependencies(deps, { fetchFn, cache, requestBudget: 1 });
+  assert.ok(first.pending > 0, "budget of one request leaves advisories pending");
+  assert.ok(first.errors.some((e) => e.includes("not inspected")));
+  let r = first;
+  for (let i = 0; i < 5 && r.pending; i++) r = await scanDependencies(deps, { fetchFn, cache, requestBudget: 1 });
+  assert.equal(r.pending, 0);
+  assert.equal(r.counts.drift, 2);
+  const before = calls.length;
+  const again = await scanDependencies(deps, { fetchFn, cache, requestBudget: 1 });
+  assert.equal(again.pending, 0);
+  assert.equal(calls.length - before, 1, "a warm cache costs only the querybatch call");
+});
